@@ -2,11 +2,28 @@ from collections import Counter
 from multiprocessing import Pool
 import os
 from pathlib import Path
+import resource
+import sys
+import time
 from typing import BinaryIO
 import regex as re
 
 
 PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
+
+
+def get_memory_usage_mb(who: int = resource.RUSAGE_SELF) -> float:
+    """
+    Restituisce il picco di memoria residente in MB.
+    Su macOS ru_maxrss è in byte; su Linux è in KB.
+    """
+
+    usage = resource.getrusage(who)
+
+    if sys.platform == "darwin":
+        return usage.ru_maxrss / (1024 * 1024)
+
+    return usage.ru_maxrss / 1024
 
 
 def find_chunk_boundaries(
@@ -242,7 +259,11 @@ def train_bpe(
     vocab_size: int,
     special_tokens: list[str],
     num_processes: int = 1,
-) -> tuple[dict[int, bytes], list[tuple[bytes, bytes]]]:
+    return_metrics: bool = False,
+) -> (
+    tuple[dict[int, bytes], list[tuple[bytes, bytes]]]
+    | tuple[dict[int, bytes], list[tuple[bytes, bytes]], dict[str, object]]
+):
     """
     Training BPE naive.
 
@@ -251,7 +272,12 @@ def train_bpe(
             dict[int, bytes]
         merges:
             list[tuple[bytes, bytes]]
+        metrics:
+            dict opzionale con tempi, memoria, token più lungo e fase più lenta
     """
+
+    total_start = time.perf_counter()
+    memory_start_mb = get_memory_usage_mb()
 
     vocab = initialize_vocab(special_tokens)
     merges: list[tuple[bytes, bytes]] = []
@@ -262,15 +288,24 @@ def train_bpe(
             f"di size {len(vocab)}"
         )
 
+    pretokenize_start = time.perf_counter()
     pretoken_counts = pretokenize_file(
         input_path,
         special_tokens,
         num_processes,
     )
+    pretokenize_time = time.perf_counter() - pretokenize_start
+    num_initial_pretokens = len(pretoken_counts)
     # print_counts("INITIAL PRE-TOKEN COUNTS", pretoken_counts)
-    
+
+    count_pairs_time = 0.0
+    apply_merge_time = 0.0
+    iterations = 0
+
     while len(vocab) < vocab_size:
+        count_pairs_start = time.perf_counter()
         pair_counts = count_pairs(pretoken_counts)
+        count_pairs_time += time.perf_counter() - count_pairs_start
         
         if not pair_counts:
             break
@@ -291,13 +326,42 @@ def train_bpe(
         vocab[len(vocab)] = new_token 
         merges.append(best_pair)
 
+        apply_merge_start = time.perf_counter()
         pretoken_counts = apply_merge_to_pretoken_counts(
             pretoken_counts,
             best_pair,
         )
+        apply_merge_time += time.perf_counter() - apply_merge_start
+        iterations += 1
         # print_counts("UPDATED PRE-TOKEN COUNTS AFTER ONE MERGE", pretoken_counts)
 
-    return vocab, merges
+    if not return_metrics:
+        return vocab, merges
+
+    phase_times = {
+        "pretokenization": pretokenize_time,
+        "count_pairs": count_pairs_time,
+        "apply_merges": apply_merge_time,
+    }
+    slowest_phase = max(phase_times.items(), key=lambda item: item[1])[0]
+    longest_token = max(vocab.values(), key=len)
+
+    metrics: dict[str, object] = {
+        "total_time_seconds": time.perf_counter() - total_start,
+        "memory_start_mb": memory_start_mb,
+        "memory_peak_mb": get_memory_usage_mb(),
+        "children_memory_peak_mb": get_memory_usage_mb(resource.RUSAGE_CHILDREN),
+        "num_processes": num_processes,
+        "num_iterations": iterations,
+        "num_initial_pretokens": num_initial_pretokens,
+        "phase_times_seconds": phase_times,
+        "slowest_phase": slowest_phase,
+        "longest_token_bytes": longest_token,
+        "longest_token_length_bytes": len(longest_token),
+        "longest_token_text": longest_token.decode("utf-8", errors="replace"),
+    }
+
+    return vocab, merges, metrics
 
 
 def print_counts(

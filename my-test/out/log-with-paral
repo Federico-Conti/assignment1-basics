@@ -1,0 +1,10 @@
+Final vocab size: 10000
+Number of merges: 9743
+Training time: 569.46 seconds
+Peak memory: 79.61 MB
+Longest token: ' accomplishment' (15 bytes)
+Slowest phase: apply_merges
+Phase times:
+  pretokenization: 61.76 seconds
+  count_pairs: 237.21 seconds
+  apply_merges: 255.64 seconds

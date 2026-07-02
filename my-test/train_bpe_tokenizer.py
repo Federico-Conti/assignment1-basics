@@ -67,7 +67,7 @@ def save_merges(merges: list[tuple[bytes, bytes]], path: Path) -> None:
 
 def main() -> int:
     here = Path(__file__).resolve().parent
-    input_path = here / "../data/MyStories.txt"
+    input_path = here / "../data/TinyStoriesV2-GPT4-train.txt"
     output_dir = here / "out"
     output_dir.mkdir(exist_ok=True)
 
@@ -76,15 +76,16 @@ def main() -> int:
 
     special_tokens = ["<|endoftext|>"]
     vocab_size = 10000
-    num_processes = os.cpu_count() or 1
+    num_processes =  os.cpu_count() or 1
 
     print(f"Num of processes: {num_processes}")
     
-    vocab, merges = train_bpe(
+    vocab, merges, metrics = train_bpe(
         input_path=input_path,
         vocab_size=vocab_size,
         special_tokens=special_tokens,
         num_processes=num_processes,
+        return_metrics=True,
     )
 
     save_vocab(vocab, vocab_path)
@@ -94,6 +95,17 @@ def main() -> int:
     print(f"Saved merges to {merges_path}")
     print(f"Final vocab size: {len(vocab)}")
     print(f"Number of merges: {len(merges)}")
+    print(f"Training time: {metrics['total_time_seconds']:.2f} seconds")
+    print(f"Peak memory: {metrics['memory_peak_mb']:.2f} MB")
+    print(
+        "Longest token: "
+        f"{metrics['longest_token_text']!r} "
+        f"({metrics['longest_token_length_bytes']} bytes)"
+    )
+    print(f"Slowest phase: {metrics['slowest_phase']}")
+    print("Phase times:")
+    for phase, seconds in metrics["phase_times_seconds"].items():
+        print(f"  {phase}: {seconds:.2f} seconds")
 
     return 0
 

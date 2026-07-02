@@ -163,6 +163,4 @@ cython_debug/
 *.zip
 
 /data
-my-test/out
 prompt.txt
-trainBPE.txt
