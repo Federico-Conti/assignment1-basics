@@ -97,7 +97,7 @@ def apply_merge_to_pretoken_counts(
     """
 
     new_counts: Counter[tuple[bytes, ...]] = Counter()
-
+    #+= count è una protezione corretta per i casi di collisione tra risultati
     for pretoken, count in pretoken_counts.items():
         merged_pretoken = merge_pretoken(pretoken, pair)
         new_counts[merged_pretoken] += count

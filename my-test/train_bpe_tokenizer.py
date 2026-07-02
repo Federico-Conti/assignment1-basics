@@ -10,6 +10,19 @@ from cs336_basics.bpe import train_bpe
 
 
 def bytes_to_unicode() -> dict[int, str]:
+    """
+    trasformo bytes in caratteri Unicode visibili, uno per uno
+    Se token_bytes è:
+    b" disappointment"
+    allora Python lo vede come una sequenza di byte:
+    32  -> spazio
+    100 -> d
+    105 -> i
+    115 -> s
+    97  -> a
+    112 -> p
+    ...
+    """
     bs = (
         list(range(ord("!"), ord("~") + 1))
         + list(range(ord("¡"), ord("¬") + 1))
@@ -18,6 +31,10 @@ def bytes_to_unicode() -> dict[int, str]:
     cs = bs[:]
     n = 0
     for b in range(2**8):
+        """ 
+        per tutti gli altri byte, usa un carattere Unicode artificiale a partire da 256, cioè U+0100, U+0101, U+0102, ecc.
+        Quindi vengono convertiti soprattutto i byte non comodi da vedere/salvare, tipo:
+        """
         if b not in bs:
             bs.append(b)
             cs.append(2**8 + n)
@@ -49,7 +66,7 @@ def save_merges(merges: list[tuple[bytes, bytes]], path: Path) -> None:
 
 def main() -> int:
     here = Path(__file__).resolve().parent
-    input_path = here / "trainBPE.txt"
+    input_path = here / "../data/TinyStoriesV2-GPT4-train.txt"
     output_dir = here / "out"
     output_dir.mkdir(exist_ok=True)
 
@@ -57,7 +74,7 @@ def main() -> int:
     merges_path = output_dir / "merges.txt"
 
     special_tokens = ["<|endoftext|>"]
-    vocab_size = 270
+    vocab_size = 10000
 
     vocab, merges = train_bpe(
         input_path=input_path,
