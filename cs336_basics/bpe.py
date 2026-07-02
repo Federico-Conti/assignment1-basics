@@ -1,9 +1,56 @@
 from collections import Counter
+from multiprocessing import Pool
+import os
 from pathlib import Path
+from typing import BinaryIO
 import regex as re
 
 
 PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
+
+
+def find_chunk_boundaries(
+    file: BinaryIO,
+    desired_num_chunks: int,
+    split_special_token: bytes,
+) -> list[int]:
+    """
+    Divide un file in chunk cercando i confini sullo special token.
+    In questo modo la pre-tokenizzazione può essere parallelizzata senza
+    spezzare documenti TinyStories a metà.
+    """
+
+    assert isinstance(split_special_token, bytes)
+
+    file.seek(0, os.SEEK_END)
+    file_size = file.tell()
+    file.seek(0)
+
+    chunk_size = file_size // desired_num_chunks
+    chunk_boundaries = [i * chunk_size for i in range(desired_num_chunks + 1)]
+    chunk_boundaries[-1] = file_size
+
+    mini_chunk_size = 4096
+
+    for bi in range(1, len(chunk_boundaries) - 1):
+        initial_position = chunk_boundaries[bi]
+        file.seek(initial_position)
+
+        while True:
+            mini_chunk = file.read(mini_chunk_size)
+
+            if mini_chunk == b"":
+                chunk_boundaries[bi] = file_size
+                break
+
+            found_at = mini_chunk.find(split_special_token)
+            if found_at != -1:
+                chunk_boundaries[bi] = initial_position + found_at
+                break
+
+            initial_position += mini_chunk_size
+
+    return sorted(set(chunk_boundaries))
 
 
 def pretokenize_text(
@@ -34,6 +81,65 @@ def pretokenize_text(
             pretoken_bytes = pretoken_str.encode("utf-8")
             pretoken_tuple = tuple(bytes([byte]) for byte in pretoken_bytes)
             pretoken_counts[pretoken_tuple] += 1
+
+    return dict(pretoken_counts)
+
+
+def pretokenize_file_chunk(
+    args: tuple[str | Path, int, int, list[str]],
+) -> dict[tuple[bytes, ...], int]:
+    """
+    Worker per pre-tokenizzare una porzione del file.
+    """
+
+    input_path, start, end, special_tokens = args
+
+    with Path(input_path).open("rb") as f:
+        f.seek(start)
+        text = f.read(end - start).decode("utf-8", errors="ignore")
+
+    return pretokenize_text(text, special_tokens)
+
+
+def pretokenize_file(
+    input_path: str | Path,
+    special_tokens: list[str],
+    num_processes: int = 1,
+) -> dict[tuple[bytes, ...], int]:
+    """
+    Pre-tokenizza il corpus.
+
+    Con num_processes > 1 parallelizza solo questa fase, perché i conteggi
+    dei pre-token nei chunk indipendenti si possono sommare.
+    """
+
+    if num_processes <= 1:
+        text = Path(input_path).read_text(encoding="utf-8")
+        return pretokenize_text(text, special_tokens)
+
+    split_special_token = (
+        special_tokens[0].encode("utf-8")
+        if special_tokens
+        else b"<|endoftext|>"
+    )
+
+    with Path(input_path).open("rb") as f:
+        boundaries = find_chunk_boundaries(
+            f,
+            num_processes,
+            split_special_token,
+        )
+
+    chunk_args = [
+        (input_path, start, end, special_tokens)
+        for start, end in zip(boundaries[:-1], boundaries[1:])
+    ]
+
+    pretoken_counts: Counter[tuple[bytes, ...]] = Counter()
+
+    with Pool(processes=num_processes) as pool:
+        for chunk_counts in pool.map(pretokenize_file_chunk, chunk_args):
+            pretoken_counts.update(chunk_counts)
 
     return dict(pretoken_counts)
 
@@ -135,6 +241,7 @@ def train_bpe(
     input_path: str | Path,
     vocab_size: int,
     special_tokens: list[str],
+    num_processes: int = 1,
 ) -> tuple[dict[int, bytes], list[tuple[bytes, bytes]]]:
     """
     Training BPE naive.
@@ -155,8 +262,11 @@ def train_bpe(
             f"di size {len(vocab)}"
         )
 
-    text = Path(input_path).read_text(encoding="utf-8")
-    pretoken_counts = pretokenize_text(text, special_tokens)
+    pretoken_counts = pretokenize_file(
+        input_path,
+        special_tokens,
+        num_processes,
+    )
     # print_counts("INITIAL PRE-TOKEN COUNTS", pretoken_counts)
     
     while len(vocab) < vocab_size:

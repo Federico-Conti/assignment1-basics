@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -66,7 +67,7 @@ def save_merges(merges: list[tuple[bytes, bytes]], path: Path) -> None:
 
 def main() -> int:
     here = Path(__file__).resolve().parent
-    input_path = here / "../data/TinyStoriesV2-GPT4-train.txt"
+    input_path = here / "../data/MyStories.txt"
     output_dir = here / "out"
     output_dir.mkdir(exist_ok=True)
 
@@ -75,11 +76,15 @@ def main() -> int:
 
     special_tokens = ["<|endoftext|>"]
     vocab_size = 10000
+    num_processes = os.cpu_count() or 1
 
+    print(f"Num of processes: {num_processes}")
+    
     vocab, merges = train_bpe(
         input_path=input_path,
         vocab_size=vocab_size,
         special_tokens=special_tokens,
+        num_processes=num_processes,
     )
 
     save_vocab(vocab, vocab_path)
