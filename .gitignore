@@ -163,4 +163,5 @@ cython_debug/
 *.zip
 
 /data
+tokenizer-experiments/encoded
 prompt.txt
